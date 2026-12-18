@@ -16,14 +16,27 @@ def isComment(element):
     return isinstance(element, etree._Comment)
 
 
+# lxml decodes character references. Preserve them when writing quoted
+# attributes, including whitespace that XML would otherwise normalize.
+_ATTRIBUTE_ESCAPES = str.maketrans(
+    {
+        "&": "&amp;",
+        "<": "&lt;",
+        '"': "&quot;",
+        "\t": "&#9;",
+        "\n": "&#10;",
+        "\r": "&#13;",
+    }
+)
+
+
+def formattedAttributes(element):
+    for key, value in element.items():
+        yield '{}="{}"'.format(key, value.translate(_ATTRIBUTE_ESCAPES))
+
+
 def attribLength(element):
-    total = 0
-    for k, v in element.items():
-        # KEY="VALUE"
-        total += len(k) + 2 + len(v) + 1
-    # spaces in between
-    total += len(element.attrib) - 1
-    return total
+    return len(" ".join(formattedAttributes(element)))
 
 
 def elementLen(element):
@@ -47,11 +60,11 @@ class PrettyPrinter:
         self.stream.write(text + "\n")
 
     def fmtAttrH(self, element):
-        return " ".join(['{}="{}"'.format(k, v) for k, v in element.items()])
+        return " ".join(formattedAttributes(element))
 
     def fmtAttrV(self, element, level):
         prefix = self.indent * (level + 1)
-        return "\n".join(['{}{}="{}"'.format(prefix, k, v) for k, v in element.items()])
+        return "\n".join(prefix + attr for attr in formattedAttributes(element))
 
     def printXMLDeclaration(self, root):
         self.print(
@@ -159,7 +172,13 @@ def parse_args():
 
 def parseXML(content):
     p = etree.XMLParser(recover=True, remove_comments=False, remove_blank_text=True)
-    return etree.fromstring(content, p).getroottree()
+    root = etree.fromstring(content, p)
+    # preCICE uses unbound prefixes such as data:scalar. Allow those, but
+    # never overwrite a file with a tree recovered from a fatal parse error.
+    fatal = p.error_log.filter_from_fatals()
+    if fatal:
+        raise ValueError(str(fatal[0]))
+    return root.getroottree()
 
 
 def example():
